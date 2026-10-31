@@ -128,6 +128,36 @@ Use a dedicated test database. This non-destructive command creates its own temp
 
 ## Verification
 
+### Operating-condition acceptance and reconnect load
+
+`bun run test:acceptance` builds the app and owns a receiver process on an ephemeral local port. Set `DATABASE_URL` to a dedicated migrated PostgreSQL test database first. It kills and restarts its own receiver after commit but before acknowledgement, recovers pending disk envelopes, and checks immutable capture/arrival timestamps and replay receipts. It then exercises 60 machines across all 60 zones with simultaneous session, reading-page and 180-day seasonal queries, plus a full 8,640-reading backlog on a separate machine to verify exact UTC-day summary counts. The regular durable-sender suite also simulates 24 hours of network failures using virtual retry time, retains 8,640 readings on disk, and drains them after sender restart. No test waits a real day.
+
+```sh
+DATABASE_URL='postgresql://.../mower_test' bun run db:deploy
+DATABASE_URL='postgresql://.../mower_test' bun run test:acceptance
+bun run check:workload
+```
+
+The separate HTTP capacity runner uses **60 machines**, each visiting **all 60 zones**, with **24 hours of buffered readings at ten-second capture intervals**: **518,400 unique backlog readings**, in addition to 120 baseline readings. Its defaults send two baseline samples ten seconds apart, then release the simulated outage backlog without cadence delays, with up to 60 concurrent machine senders and two query workers. Each machine uploads its newest reading first, then older readings; every sixtieth backlog envelope is replayed with the same message ID (8,640 duplicate requests in the default fleet run). Session lists, bounded 200-reading pages and 180-day summary queries run together throughout reconnect. These seasonal queries exercise a 180-day range; only the synthetic capture days contain observations.
+
+Start the built server against the **same dedicated database** in another terminal, then run:
+
+```sh
+# Server terminal
+DATABASE_URL='postgresql://.../mower_test' PORT=5174 ORIGIN=http://localhost:5174 bun run start
+
+# Load terminal: full default workload
+DATABASE_URL='postgresql://.../mower_test' bun run load:fleet --url http://localhost:5174
+
+# Short smoke: still 60 machines and all 60 zones, 3,600 backlog readings
+DATABASE_URL='postgresql://.../mower_test' bun run load:fleet --url http://localhost:5174 \
+  --outage-hours 0.16666666666666666 --baseline-samples 1 --baseline-interval-ms 0
+```
+
+Options are `--fleet-size` (default 60, maximum 1,000), `--outage-hours` (default 24, maximum 168; must represent whole ten-second samples), `--concurrency` (default 60), `--query-workers` (default 2), `--baseline-samples` (default 2) and `--baseline-interval-ms` (default 10,000). Changing baseline wall-clock pacing does not change capture timestamps. The capacity runner streams the generated backlog to avoid creating half a million local files; the acceptance tests exercise the actual disk outbox separately.
+
+The JSON report records the workload, baseline/reconnect durations, unique readings/second versus normal fleet cadence, duplicate requests, query rounds and per-endpoint p50/p95/p99/max HTTP latency (including response decoding, across setup, baseline, reconnect and final verification). It checks exact per-machine raw counts, capture-day summaries and statistics, zone counters/coverage and latest observation timestamps. Final HTTP checks independently verify session reading counts, the first/last bounded reading pages and all seasonal day values. HTTP errors, invalid acknowledgements, query failures, correctness failures or cleanup errors produce a nonzero exit. Fixture-owned properties, machines, telemetry and receipts are removed after the run; existing data is preserved. Forced termination can leave the generated fixture behind. Timings depend on the machine/database and are measurements, not an SLA; the older `benchmark:fleet` remains a separate query-only benchmark.
+
 ```sh
 bun test
 bun run check

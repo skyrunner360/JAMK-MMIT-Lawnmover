@@ -53,7 +53,10 @@
 		"test:browser": "playwright test",
 		"machine:provision": "bun scripts/provision-machine.ts",
 		"summaries:backfill": "bun scripts/backfill-summaries.ts",
-		"benchmark:fleet": "bun scripts/benchmark-fleet.ts"
+		"benchmark:fleet": "bun scripts/benchmark-fleet.ts",
+		"load:fleet": "bun scripts/load-fleet.ts",
+		"check:workload": "tsc --project tsconfig.workload.json",
+		"test:acceptance": "bun run build && MOWER_ACCEPTANCE_TESTS=1 bun test tests/operating-conditions.test.ts"
 	},
 	"type": "module",
 	"dependencies": {

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 
 /** Disk-backed, single-producer ordered delivery. A successful HTTP acknowledgement
  * is the only operation that removes an envelope. Tokens are never written to disk.
- * @param {{directory:string,url:string,machineId:string,token:string,runId?:string,maxMessages?:number,maxBytes?:number,onFailure?:(e:Error)=>void,transport?:typeof fetch,sleep?:(ms:number)=>Promise<void>}} options
+ * @param {{directory:string,url:string,machineId:string,token:string,runId?:string,maxMessages?:number,maxBytes?:number,onFailure?:(e:Error)=>void,transport?:(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>,sleep?:(ms:number)=>Promise<void>}} options
  */
 export function createDurableSink(options) {
 	const {

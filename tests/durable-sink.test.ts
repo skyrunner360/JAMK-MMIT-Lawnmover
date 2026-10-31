@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDurableSink } from '../src/lib/sim/durable-sink.js';
+import { readingMessage } from '../scripts/lib/fleet-workload';
 const dirs: string[] = [];
 const dir = () => {
 	const d = mkdtempSync(join(tmpdir(), 'mower-outbox-'));
@@ -190,3 +191,73 @@ test('a mismatched message acknowledgement never deletes the queued record', asy
 	await sink.close();
 	expect(readdirSync(directory).filter((n) => n.endsWith('.json'))).toHaveLength(1);
 });
+
+test('a simulated 24-hour outage retains 8640 disk readings and drains after sender restart', async () => {
+	const directory = dir();
+	let virtualTime = 0;
+	let releaseRetry = () => {};
+	let reachedDay = () => {};
+	const dayReached = new Promise<void>((resolve) => {
+		reachedDay = resolve;
+	});
+	const first = createDurableSink({
+		directory,
+		url: 'http://local',
+		machineId: run,
+		token: 'x',
+		runId: run,
+		transport: async () => {
+			throw new Error('network offline');
+		},
+		sleep: async (ms) => {
+			expect(ms).toBeLessThanOrEqual(30000);
+			virtualTime += ms;
+			if (virtualTime >= 86400000) {
+				reachedDay();
+				await new Promise<void>((resolve) => {
+					releaseRetry = resolve;
+				});
+			}
+		}
+	});
+	let second: ReturnType<typeof createDurableSink> | undefined;
+	try {
+		for (let i = 0; i < 8640; i++) first(readingMessage(i));
+		await dayReached;
+		expect(readdirSync(directory).filter((f) => f.endsWith('.json'))).toHaveLength(8640);
+		const closing = first.close();
+		releaseRetry();
+		await closing;
+		const captured: string[] = [],
+			ids = new Set<string>(),
+			zones = new Set<number>();
+		second = createDurableSink({
+			directory,
+			url: 'http://local',
+			machineId: run,
+			token: 'x',
+			runId: crypto.randomUUID(),
+			transport: async (_url: any, init: any) => {
+				const headers = new Headers(init.headers),
+					row = JSON.parse(init.body).data;
+				expect(headers.get('x-run-id')).toBe(run);
+				captured.push(row.timestamp);
+				zones.add(row.zone_id);
+				ids.add(headers.get('x-message-id')!);
+				return accepted(headers.get('x-message-id'));
+			}
+		});
+		await second.flush();
+		expect(captured).toHaveLength(8640);
+		expect(ids.size).toBe(8640);
+		expect(zones.size).toBe(60);
+		expect(captured[0]).toBe('2026-04-01T12:00:00.000Z');
+		expect(captured.at(-1)).toBe('2026-04-02T11:59:50.000Z');
+		expect(readdirSync(directory).filter((f) => f.endsWith('.json'))).toHaveLength(0);
+	} finally {
+		const closing = first.close();
+		releaseRetry();
+		await closing;
+		await second?.close();
+	}
+}, 30000);
