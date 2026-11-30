@@ -2,7 +2,7 @@
 
     "name": "jamk-mmit-lawnmover",
     "compatibility_date": "2026-10-06",
-    "main": "build/index.ts",
+    "main": "build/index.js",
     "vars": {
     "BETTER_AUTH_SECRET": "27827175-f2e7-4fd4-a2fb-dcfc00d1f925",
     "DATABASE_URL": "postgresql://postgres:um4kA6DVEnbxc7di@db.wuzhdsxyoucnqnblsfxy.supabase.co:5432/postgres",
