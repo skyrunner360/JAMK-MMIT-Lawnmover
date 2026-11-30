@@ -2,13 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { PrismaClient } from '@prisma/client';
 import { db } from '../db/index';
-import { MowerSimulator } from '../mower-simulator.js';
+import { MowerSimulator, type Dataset } from '../mower-simulator.js';
 import { parseMessage, type MowerMessage } from './validation';
 import { IngestionConflict, persistMessage } from './repository';
 import { SerialQueue } from './queue';
 import { ensureDemoFleet, createRun, DEMO_MACHINE } from './fleet';
 
 export type LiveMessage = { type: string; data: unknown; run_id?: string };
+
+declare const __MOWER_WORKER_DATASET__: Dataset;
 
 /** Lifetime is process-wide, not request-wide: browsers only subscribe. */
 export class MowerService {
@@ -28,7 +30,13 @@ export class MowerService {
 	};
 	constructor(
 		private readonly database: PrismaClient,
-		private readonly simulator = () => new MowerSimulator({ speed: 10, fresh: true })
+		private readonly simulator = () =>
+			new MowerSimulator({
+				speed: 10,
+				fresh: true,
+				dataset:
+					typeof __MOWER_WORKER_DATASET__ === 'undefined' ? undefined : __MOWER_WORKER_DATASET__
+			})
 	) {
 		this.emitter.setMaxListeners(0);
 	}

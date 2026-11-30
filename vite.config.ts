@@ -3,8 +3,13 @@ import cloudflare from '@sveltejs/adapter-cloudflare';
 import node from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, loadEnv } from 'vite';
+import { loadDataset } from './src/lib/server/mower-simulator.js';
 
 export default defineConfig(({ mode }) => ({
+	define:
+		mode === 'cloudflare'
+			? { __MOWER_WORKER_DATASET__: JSON.stringify(loadDataset()) }
+			: undefined,
 	plugins: [
 		tailwindcss(),
 		sveltekit({
