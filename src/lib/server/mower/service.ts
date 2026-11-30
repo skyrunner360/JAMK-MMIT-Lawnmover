@@ -16,6 +16,7 @@ export class MowerService {
 	private queue = new SerialQueue();
 	private sim?: MowerSimulator;
 	private runId: string | null = null;
+	private initializingRunId?: string;
 	private initialization?: Promise<void>;
 	private loop?: Promise<void>;
 	private stopping?: Promise<void>;
@@ -56,15 +57,17 @@ export class MowerService {
 		this.emitter.emit('message', {
 			type: 'error',
 			data: {
-				message:
-					'Simulation stopped because persistence failed. Restart the server after fixing the cause.'
+				message: 'Simulation stopped because persistence failed. Fix the cause and start it again.'
 			}
 		});
 	}
 	async start() {
-		if (this.failed)
-			throw new Error('Simulation unavailable; restart the server after fixing persistence');
 		if (this.stopping) await this.stopping;
+		if (this.failed) {
+			await this.stop();
+			// Concurrent starts share stop and the next initialization.
+			if (this.failed) this.reset();
+		}
 		if (!this.initialization)
 			this.initialization = this.initialize().catch((error) => {
 				this.fail(error);
@@ -83,19 +86,22 @@ export class MowerService {
 					'This mowing cycle is complete. Start a new mowing cycle before resuming the simulator.'
 				);
 		}
+		if (this.failed) throw new Error('Simulation unavailable');
 		if (!this.sim!.running) {
 			this.loop = this.sim!.start().catch((error) => this.fail(error));
 		}
 		await this.queue.drain();
+		if (this.failed) throw new Error('Simulation unavailable');
 	}
 	private async initialize() {
 		this.sim = this.simulator();
 		const zones = parseMessage({ type: 'zones', data: this.sim.snapshot().zones });
-		const id = randomUUID();
+		const id = (this.initializingRunId ??= randomUUID());
 		await ensureDemoFleet(this.database);
 		await createRun(this.database, id, DEMO_MACHINE, 'generate');
 		await persistMessage(this.database, id, zones);
 		this.runId = id;
+		this.initializingRunId = undefined;
 		this.latest.zones = zones.data as unknown[];
 		this.sim.on('message', (raw: unknown) => {
 			if (this.failed) return;
@@ -127,20 +133,32 @@ export class MowerService {
 	async rollover() {
 		const resume = this.sim?.running ?? false;
 		await this.stop();
+		this.reset();
+		this.initializingRunId = undefined;
+		if (resume) await this.start();
+	}
+
+	private reset() {
 		this.initialization = undefined;
 		this.sim = undefined;
+		this.loop = undefined;
 		this.runId = null;
+		this.queue = new SerialQueue();
 		this.latest = { reading: null, session: null, zones: [] };
-		if (resume) await this.start();
+		this.failed = false;
 	}
 
 	async stop() {
 		if (this.stopping) return this.stopping;
 		this.stopping = (async () => {
-			if (this.initialization) await this.initialization;
+			await this.initialization?.catch((error) => {
+				if (!this.failed) throw error;
+			});
 			this.sim?.stop();
 			await this.loop;
-			await this.queue.drain();
+			await this.queue.drain().catch((error) => {
+				if (!this.failed) throw error;
+			});
 		})();
 		try {
 			await this.stopping;

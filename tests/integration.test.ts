@@ -127,7 +127,12 @@ test.skipIf(!enabled)('persistence failure stops simulation and notifies subscri
 		expect(service.status().healthy).toBe(false);
 		expect(service.status().running).toBe(false);
 		expect(errors).toBe(1);
-		await expect(service.start()).rejects.toThrow('unavailable');
+		await Promise.all([service.start(), service.start()]);
+		const recoveredRunId = service.status().run_id!;
+		runs.push(recoveredRunId);
+		expect(recoveredRunId).not.toBe(runId);
+		expect(service.status().healthy).toBe(true);
+		expect(service.status().running).toBe(true);
 	} finally {
 		off();
 		await service.stop().catch(() => {});
